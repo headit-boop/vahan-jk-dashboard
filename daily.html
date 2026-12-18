@@ -267,7 +267,7 @@
   <div>Values are month-to-date and reset at the start of every month.</div>
 </footer>
 
-<script src="daily-data.js?v=20261218c"></script>
+<script src="daily-data.js?v=20261218d"></script>
 <script>
 (function () {
   "use strict";
@@ -521,9 +521,10 @@
     const hint = $("compareHint");
     const prev = prevMonthDate(state.date);
     const hasPrev = byDate.has(prev);
+    const scopeLabel = state.division === "JAMMU" ? "Jammu" : (state.division === "SRINAGAR" ? "Srinagar" : "");
     hint.textContent = hasPrev
       ? fmtDate(state.date) + " vs " + fmtDate(prev) +
-        (state.division !== "ALL" ? " · division filter not applied" : "")
+        (scopeLabel ? " · " + scopeLabel + " Division only" : "")
       : fmtDate(state.date) + " · no previous-month date in history";
     if (!state.compare) {
       body.innerHTML = '<div class="empty">Previous-month comparison is off.</div>';
@@ -536,7 +537,9 @@
 
     const curRows = rowsOn(state.date, false);
     const oldRows = rowsOn(prev, false);
-    const divs = [["Jammu", "JAMMU"], ["Srinagar", "SRINAGAR"]];
+    const divs = state.division === "ALL"
+      ? [["Jammu", "JAMMU"], ["Srinagar", "SRINAGAR"], ["All J&amp;K", "ALL"]]
+      : [[scopeLabel, state.division]];
     const val = (rows, div) => rows
       .filter((r) => div === "ALL" || byDivision(r.rto) === div)
       .reduce((a, r) => a + r.count, 0);
@@ -544,7 +547,7 @@
     let html = '<div class="table-wrap compare-wrap"><table>' +
       "<thead><tr><th>Division</th><th>Current<br>" + fmtDate(state.date) +
       "</th><th>Previous month same date<br>" + fmtDate(prev) + "</th><th>Change</th><th>Change %</th></tr></thead><tbody>";
-    for (const [label, key] of divs.concat([["All J&amp;K", "ALL"]])) {
+    for (const [label, key] of divs) {
       const c = val(curRows, key), p = val(oldRows, key), diff = c - p;
       const pct = p ? (diff / p * 100).toFixed(1) + "%" : (c ? "New" : "—");
       html += "<tr>" +
@@ -612,11 +615,19 @@
       body.innerHTML = '<div class="empty">No report is available for ' + fmtDate(prev) + '.</div>';
       return;
     }
-    hint.textContent = fmtDate(state.date) + " vs " + fmtDate(prev) + " - month-to-date - all makers and RTOs";
-    const cur = byDate.get(state.date) || [];
-    const old = byDate.get(prev) || [];
-    const makerRows = growthRows(DATA.makers, cur, old, "maker");
-    const rtoRows = growthRows(DATA.rtos, cur, old, "rto");
+    const scope = state.division === "ALL" ? "All J&K" : (state.division === "JAMMU" ? "Jammu Division" : "Srinagar Division");
+    let scopeText = scope;
+    if (state.maker !== ALL) scopeText += " - " + state.maker;
+    if (state.rto !== ALL) scopeText += " - " + state.rto;
+    hint.textContent = fmtDate(state.date) + " vs " + fmtDate(prev) + " - month-to-date - " + scopeText;
+    const cur = rowsOn(state.date);
+    const old = rowsOn(prev);
+    const makerKeys = state.maker !== ALL ? [state.maker] : DATA.makers;
+    const rtoKeys = state.rto !== ALL ? [state.rto] : DATA.rtos.filter((r) => state.division === "ALL" || byDivision(r) === state.division);
+    const makerRows = growthRows(makerKeys, cur, old, "maker")
+      .filter((r) => state.maker !== ALL || r.c || r.p);
+    const rtoRows = growthRows(rtoKeys, cur, old, "rto")
+      .filter((r) => state.rto !== ALL || r.c || r.p);
     const up = makerRows.filter((r) => r.c > r.p).length;
     const down = makerRows.filter((r) => r.c < r.p).length;
     const rup = rtoRows.filter((r) => r.c > r.p).length;
@@ -624,18 +635,23 @@
     const total = sum(cur), oldTotal = sum(old);
     const divTotal = (rows, div) => sum(rows.filter((r) => byDivision(r.rto) === div));
 
-    let html = '<div class="growth-summary">' +
-      growthTile("All J&amp;K", total, oldTotal) +
-      growthTile("Jammu Division", divTotal(cur, "JAMMU"), divTotal(old, "JAMMU")) +
-      growthTile("Srinagar Division", divTotal(cur, "SRINAGAR"), divTotal(old, "SRINAGAR")) +
+    let tiles = "";
+    if (state.division === "ALL") {
+      tiles = growthTile("All J&amp;K", total, oldTotal) +
+        growthTile("Jammu Division", divTotal(cur, "JAMMU"), divTotal(old, "JAMMU")) +
+        growthTile("Srinagar Division", divTotal(cur, "SRINAGAR"), divTotal(old, "SRINAGAR"));
+    } else {
+      tiles = growthTile(scope, total, oldTotal);
+    }
+    let html = '<div class="growth-summary">' + tiles +
       '<div class="growth-tile"><span>Makers up / down</span><strong><span class="pos">' + up +
         '</span> / <span class="neg">' + down + '</span></strong><small>vs previous month same date</small></div>' +
       '<div class="growth-tile"><span>RTOs up / down</span><strong><span class="pos">' + rup +
         '</span> / <span class="neg">' + rdown + '</span></strong><small>vs previous month same date</small></div>' +
       '</div>';
     html += '<div class="growth-grid">' +
-      '<div><h3>Maker-wise growth</h3>' + growthTable(makerRows, "Maker", false) + '</div>' +
-      '<div><h3>RTO-wise growth</h3>' + growthTable(rtoRows, "RTO", true) + '</div>' +
+      '<div><h3>Maker-wise growth' + (state.division === "ALL" ? "" : " - " + scope) + '</h3>' + growthTable(makerRows, "Maker", false) + '</div>' +
+      '<div><h3>RTO-wise growth' + (state.division === "ALL" ? "" : " - " + scope) + '</h3>' + growthTable(rtoRows, "RTO", true) + '</div>' +
       '</div>';
     body.innerHTML = html;
   }

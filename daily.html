@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
@@ -103,6 +103,15 @@
   tr.total td { font-weight: 850; border-top: 2px solid var(--line); }
   .switch { display: flex; flex-direction: row; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; font-weight: 600; white-space: nowrap; }
   .switch input { width: 16px; height: 16px; accent-color: var(--green); }
+  .growth-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-bottom: 16px; }
+  .growth-tile { background: #0b1930; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+  .growth-tile > span { display: block; color: var(--muted); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .7px; }
+  .growth-tile strong { display: block; font-size: 25px; line-height: 1.2; margin-top: 4px; }
+  .growth-tile strong span { display: inline; font-size: inherit; color: inherit; letter-spacing: 0; text-transform: none; }
+  .growth-tile small { display: block; color: var(--muted); font-size: 11px; margin-top: 4px; }
+  .growth-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .growth-grid h3 { margin: 0 0 8px; font-size: 13px; color: var(--muted); font-weight: 700; }
+  .table-wrap.growth-wrap { max-height: 380px; }
   .empty { color: var(--muted); padding: 18px 0; }
   footer { color: var(--muted); font-size: 12px; text-align: center; padding: 26px 20px 36px; line-height: 1.6; }
   .pill { display: inline-block; background: #0b1930; border: 1px solid var(--line); color: var(--muted); border-radius: 999px; padding: 4px 9px; font-size: 11px; margin-left: 6px; }
@@ -115,6 +124,7 @@
     .meta { text-align: left; }
     .hero { grid-template-columns: 1fr; }
     .grid { grid-template-columns: 1fr; }
+    .growth-grid { grid-template-columns: 1fr; }
     .kpis { grid-template-columns: repeat(2, 1fr); }
     .big-total { font-size: 44px; }
   }
@@ -193,10 +203,21 @@
       </div>
       <label class="switch">
         <input type="checkbox" id="compare" checked />
-        Compare previous month same date
+        Compare previous month same date (MTD)
       </label>
     </div>
     <div id="compareBody"></div>
+  </section>
+
+  <section class="card" id="growthCard" style="margin-bottom:18px">
+    <div class="card-head">
+      <div>
+        <h2>Month-on-month growth</h2>
+        <span class="hint" id="growthHint"></span>
+      </div>
+      <span class="hint">Green = growth · Red = decline</span>
+    </div>
+    <div id="growthBody"></div>
   </section>
 
   <section class="grid one">
@@ -246,7 +267,7 @@
   <div>Values are month-to-date and reset at the start of every month.</div>
 </footer>
 
-<script src="daily-data.js?v=20261218b"></script>
+<script src="daily-data.js?v=20261218c"></script>
 <script>
 (function () {
   "use strict";
@@ -502,8 +523,8 @@
     const hasPrev = byDate.has(prev);
     hint.textContent = hasPrev
       ? fmtDate(state.date) + " vs " + fmtDate(prev) +
-        (state.division !== "ALL" ? " Â· division filter not applied" : "")
-      : fmtDate(state.date) + " Â· no previous-month date in history";
+        (state.division !== "ALL" ? " · division filter not applied" : "")
+      : fmtDate(state.date) + " · no previous-month date in history";
     if (!state.compare) {
       body.innerHTML = '<div class="empty">Previous-month comparison is off.</div>';
       return;
@@ -525,7 +546,7 @@
       "</th><th>Previous month same date<br>" + fmtDate(prev) + "</th><th>Change</th><th>Change %</th></tr></thead><tbody>";
     for (const [label, key] of divs.concat([["All J&amp;K", "ALL"]])) {
       const c = val(curRows, key), p = val(oldRows, key), diff = c - p;
-      const pct = p ? (diff / p * 100).toFixed(1) + "%" : (c ? "New" : "â€”");
+      const pct = p ? (diff / p * 100).toFixed(1) + "%" : (c ? "New" : "—");
       html += "<tr>" +
         "<td>" + label + "</td>" +
         "<td class='nonzero'>" + nf.format(c) + "</td>" +
@@ -538,6 +559,87 @@
     body.innerHTML = html;
   }
 
+  function growthValue(c, p) {
+    const diff = c - p;
+    const pct = p ? (diff / p * 100) : null;
+    return {
+      diff,
+      text: p ? (diff > 0 ? "+" : "") + pct.toFixed(1) + "%" : (c ? "New" : "&mdash;")
+    };
+  }
+
+  function growthTile(label, c, p) {
+    const g = growthValue(c, p);
+    const cls = g.diff > 0 ? "pos" : g.diff < 0 ? "neg" : "";
+    return '<div class="growth-tile"><span>' + label + '</span><strong class="' + cls + '">' + g.text +
+      '</strong><small>' + nf.format(c) + ' vs ' + nf.format(p) + '</small></div>';
+  }
+
+  function growthRows(keys, curRows, oldRows, key) {
+    const cm = new Map(), om = new Map();
+    for (const r of curRows) cm.set(r[key], (cm.get(r[key]) || 0) + r.count);
+    for (const r of oldRows) om.set(r[key], (om.get(r[key]) || 0) + r.count);
+    return keys.map((k) => ({ key: k, c: cm.get(k) || 0, p: om.get(k) || 0 }))
+      .sort((a, b) => b.c - a.c || b.p - a.p);
+  }
+
+  function growthTable(rows, keyName, withDivision) {
+    let html = '<div class="table-wrap growth-wrap"><table><thead><tr><th>' + keyName + '</th>' +
+      (withDivision ? '<th>Division</th>' : '') +
+      '<th>Current</th><th>Previous</th><th>Change</th><th>Growth %</th></tr></thead><tbody>';
+    for (const r of rows) {
+      const g = growthValue(r.c, r.p);
+      const cls = g.diff > 0 ? "pos" : g.diff < 0 ? "neg" : "zero";
+      html += '<tr><td>' + esc(r.key) + '</td>' +
+        (withDivision ? '<td>' + (byDivision(r.key) === "JAMMU" ? "Jammu" : "Srinagar") + '</td>' : '') +
+        '<td>' + nf.format(r.c) + '</td><td>' + nf.format(r.p) + '</td>' +
+        '<td class="' + cls + '">' + (g.diff > 0 ? "+" : "") + nf.format(g.diff) + '</td>' +
+        '<td class="' + cls + '">' + g.text + '</td></tr>';
+    }
+    return html + '</tbody></table></div>';
+  }
+
+  function renderGrowth() {
+    const body = $("growthBody"), hint = $("growthHint");
+    const prev = prevMonthDate(state.date);
+    if (!state.compare) {
+      hint.textContent = "Comparison off";
+      body.innerHTML = '<div class="empty">Turn on "Compare previous month same date" to see growth.</div>';
+      return;
+    }
+    if (!byDate.has(prev)) {
+      hint.textContent = fmtDate(state.date) + " - no previous-month date in history";
+      body.innerHTML = '<div class="empty">No report is available for ' + fmtDate(prev) + '.</div>';
+      return;
+    }
+    hint.textContent = fmtDate(state.date) + " vs " + fmtDate(prev) + " - month-to-date - all makers and RTOs";
+    const cur = byDate.get(state.date) || [];
+    const old = byDate.get(prev) || [];
+    const makerRows = growthRows(DATA.makers, cur, old, "maker");
+    const rtoRows = growthRows(DATA.rtos, cur, old, "rto");
+    const up = makerRows.filter((r) => r.c > r.p).length;
+    const down = makerRows.filter((r) => r.c < r.p).length;
+    const rup = rtoRows.filter((r) => r.c > r.p).length;
+    const rdown = rtoRows.filter((r) => r.c < r.p).length;
+    const total = sum(cur), oldTotal = sum(old);
+    const divTotal = (rows, div) => sum(rows.filter((r) => byDivision(r.rto) === div));
+
+    let html = '<div class="growth-summary">' +
+      growthTile("All J&amp;K", total, oldTotal) +
+      growthTile("Jammu Division", divTotal(cur, "JAMMU"), divTotal(old, "JAMMU")) +
+      growthTile("Srinagar Division", divTotal(cur, "SRINAGAR"), divTotal(old, "SRINAGAR")) +
+      '<div class="growth-tile"><span>Makers up / down</span><strong><span class="pos">' + up +
+        '</span> / <span class="neg">' + down + '</span></strong><small>vs previous month same date</small></div>' +
+      '<div class="growth-tile"><span>RTOs up / down</span><strong><span class="pos">' + rup +
+        '</span> / <span class="neg">' + rdown + '</span></strong><small>vs previous month same date</small></div>' +
+      '</div>';
+    html += '<div class="growth-grid">' +
+      '<div><h3>Maker-wise growth</h3>' + growthTable(makerRows, "Maker", false) + '</div>' +
+      '<div><h3>RTO-wise growth</h3>' + growthTable(rtoRows, "RTO", true) + '</div>' +
+      '</div>';
+    body.innerHTML = html;
+  }
+
   function update() {
     const selected = rowsOn(state.date);
     const total = sum(selected);
@@ -546,7 +648,7 @@
     $("kpiRtos").textContent = nf.format(new Set(selected.filter((r) => r.count).map((r) => r.rto)).size);
     const prev = prevMonthDate(state.date);
     const prevTotal = state.compare && byDate.has(prev) ? sum(rowsOn(prev)) : null;
-    $("kpiPrev").textContent = prevTotal == null ? "â€”" : nf.format(prevTotal);
+    $("kpiPrev").textContent = prevTotal == null ? "—" : nf.format(prevTotal);
     $("kpiJammu").textContent = nf.format(selected
       .filter((r) => byDivision(r.rto) === "JAMMU").reduce((a, r) => a + r.count, 0));
     $("kpiSrinagar").textContent = nf.format(selected
@@ -569,10 +671,11 @@
     renderTrend(trendSeries());
     renderMatrix(selected);
     renderCompare();
+    renderGrowth();
     $("matrixHint").textContent = fmtDate(state.date) +
-      (state.division !== "ALL" ? " Â· " + state.division + " Division" : "") +
-      (state.maker !== ALL ? " Â· " + state.maker : "") +
-      (state.rto !== ALL ? " Â· " + state.rto : "");
+      (state.division !== "ALL" ? " · " + state.division + " Division" : "") +
+      (state.maker !== ALL ? " · " + state.maker : "") +
+      (state.rto !== ALL ? " · " + state.rto : "");
   }
 
   $("date").addEventListener("change", (e) => { state.date = e.target.value; update(); });

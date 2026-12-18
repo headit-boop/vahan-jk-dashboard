@@ -1,4 +1,4 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
@@ -90,6 +90,7 @@
   .bar-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #1b9cff, #3ddc97); }
   .bar-val { text-align: right; font-weight: 700; color: var(--text); }
   .table-wrap { overflow: auto; max-height: 560px; border: 1px solid var(--line); border-radius: 12px; }
+  .table-wrap.compare-wrap { max-height: none; }
   table { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 12px; white-space: nowrap; }
   th, td { padding: 8px 10px; border-bottom: 1px solid #1b3152; text-align: right; }
   th { background: #0b1930; color: var(--muted); font-weight: 700; position: sticky; top: 0; z-index: 2; }
@@ -97,6 +98,11 @@
   th:first-child { z-index: 4; }
   td.nonzero { color: var(--green); font-weight: 700; }
   td.zero { color: #5f7597; }
+  td.pos { color: var(--green); font-weight: 700; }
+  td.neg { color: var(--red); font-weight: 700; }
+  tr.total td { font-weight: 850; border-top: 2px solid var(--line); }
+  .switch { display: flex; flex-direction: row; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .switch input { width: 16px; height: 16px; accent-color: var(--green); }
   .empty { color: var(--muted); padding: 18px 0; }
   footer { color: var(--muted); font-size: 12px; text-align: center; padding: 26px 20px 36px; line-height: 1.6; }
   .pill { display: inline-block; background: #0b1930; border: 1px solid var(--line); color: var(--muted); border-radius: 999px; padding: 4px 9px; font-size: 11px; margin-left: 6px; }
@@ -174,9 +180,23 @@
     <div class="kpi green"><span>Selected day total</span><strong id="kpiTotal">0</strong></div>
     <div class="kpi"><span>Active makers</span><strong id="kpiMakers">0</strong></div>
     <div class="kpi"><span>Active RTOs</span><strong id="kpiRtos">0</strong></div>
-    <div class="kpi amber"><span>Samba RTO</span><strong id="kpiSamba">0</strong></div>
+    <div class="kpi amber"><span>Prev month same date</span><strong id="kpiPrev">&mdash;</strong></div>
     <div class="kpi"><span>Jammu Division</span><strong id="kpiJammu">0</strong></div>
     <div class="kpi blue"><span>Srinagar Division</span><strong id="kpiSrinagar">0</strong></div>
+  </section>
+
+  <section class="card" id="compareCard" style="margin-bottom:18px">
+    <div class="card-head">
+      <div>
+        <h2>Month comparison</h2>
+        <span class="hint" id="compareHint"></span>
+      </div>
+      <label class="switch">
+        <input type="checkbox" id="compare" checked />
+        Compare previous month same date
+      </label>
+    </div>
+    <div id="compareBody"></div>
   </section>
 
   <section class="grid one">
@@ -226,7 +246,7 @@
   <div>Values are month-to-date and reset at the start of every month.</div>
 </footer>
 
-<script src="daily-data.js"></script>
+<script src="daily-data.js?v=20261218b"></script>
 <script>
 (function () {
   "use strict";
@@ -261,7 +281,8 @@
     maker: ALL,
     rto: ALL,
     division: "ALL",
-    mode: "cumulative"
+    mode: "cumulative",
+    compare: true
   };
 
   const byDate = new Map(DATA.dates.map((d) => [d, []]));
@@ -308,11 +329,11 @@
   $("latestDate").textContent = fmtDate(DATA.latest_date);
   $("latestTotal").textContent = nf.format(DATA.latest_total);
 
-  function rowsOn(date) {
+  function rowsOn(date, honorDivision = true) {
     return (byDate.get(date) || []).filter((r) => {
       if (state.maker !== ALL && r.maker !== state.maker) return false;
       if (state.rto !== ALL && r.rto !== state.rto) return false;
-      if (state.division !== "ALL" && byDivision(r.rto) !== state.division) return false;
+      if (honorDivision && state.division !== "ALL" && byDivision(r.rto) !== state.division) return false;
       return true;
     });
   }
@@ -466,14 +487,66 @@
     table.appendChild(tbody);
   }
 
+  function prevMonthDate(iso) {
+    const [y, m, d] = iso.split("-").map(Number);
+    let py = y, pm = m - 1;
+    if (pm === 0) { pm = 12; py -= 1; }
+    const last = new Date(Date.UTC(py, pm, 0)).getUTCDate();
+    return py + "-" + String(pm).padStart(2, "0") + "-" + String(Math.min(d, last)).padStart(2, "0");
+  }
+
+  function renderCompare() {
+    const body = $("compareBody");
+    const hint = $("compareHint");
+    const prev = prevMonthDate(state.date);
+    const hasPrev = byDate.has(prev);
+    hint.textContent = hasPrev
+      ? fmtDate(state.date) + " vs " + fmtDate(prev) +
+        (state.division !== "ALL" ? " Â· division filter not applied" : "")
+      : fmtDate(state.date) + " Â· no previous-month date in history";
+    if (!state.compare) {
+      body.innerHTML = '<div class="empty">Previous-month comparison is off.</div>';
+      return;
+    }
+    if (!hasPrev) {
+      body.innerHTML = '<div class="empty">No report is available for ' + fmtDate(prev) + '.</div>';
+      return;
+    }
+
+    const curRows = rowsOn(state.date, false);
+    const oldRows = rowsOn(prev, false);
+    const divs = [["Jammu", "JAMMU"], ["Srinagar", "SRINAGAR"]];
+    const val = (rows, div) => rows
+      .filter((r) => div === "ALL" || byDivision(r.rto) === div)
+      .reduce((a, r) => a + r.count, 0);
+
+    let html = '<div class="table-wrap compare-wrap"><table>' +
+      "<thead><tr><th>Division</th><th>Current<br>" + fmtDate(state.date) +
+      "</th><th>Previous month same date<br>" + fmtDate(prev) + "</th><th>Change</th><th>Change %</th></tr></thead><tbody>";
+    for (const [label, key] of divs.concat([["All J&amp;K", "ALL"]])) {
+      const c = val(curRows, key), p = val(oldRows, key), diff = c - p;
+      const pct = p ? (diff / p * 100).toFixed(1) + "%" : (c ? "New" : "â€”");
+      html += "<tr>" +
+        "<td>" + label + "</td>" +
+        "<td class='nonzero'>" + nf.format(c) + "</td>" +
+        "<td>" + nf.format(p) + "</td>" +
+        "<td class='" + (diff > 0 ? "pos" : diff < 0 ? "neg" : "zero") + "'>" +
+          (diff > 0 ? "+" : "") + nf.format(diff) + "</td>" +
+        "<td class='" + (diff > 0 ? "pos" : diff < 0 ? "neg" : "zero") + "'>" + pct + "</td></tr>";
+    }
+    html += "</tbody></table></div>";
+    body.innerHTML = html;
+  }
+
   function update() {
     const selected = rowsOn(state.date);
     const total = sum(selected);
     $("kpiTotal").textContent = nf.format(total);
     $("kpiMakers").textContent = nf.format(new Set(selected.filter((r) => r.count).map((r) => r.maker)).size);
     $("kpiRtos").textContent = nf.format(new Set(selected.filter((r) => r.count).map((r) => r.rto)).size);
-    $("kpiSamba").textContent = nf.format(selected
-      .filter((r) => r.rto === "SAMBA ARTO - JK21").reduce((a, r) => a + r.count, 0));
+    const prev = prevMonthDate(state.date);
+    const prevTotal = state.compare && byDate.has(prev) ? sum(rowsOn(prev)) : null;
+    $("kpiPrev").textContent = prevTotal == null ? "â€”" : nf.format(prevTotal);
     $("kpiJammu").textContent = nf.format(selected
       .filter((r) => byDivision(r.rto) === "JAMMU").reduce((a, r) => a + r.count, 0));
     $("kpiSrinagar").textContent = nf.format(selected
@@ -495,10 +568,11 @@
 
     renderTrend(trendSeries());
     renderMatrix(selected);
+    renderCompare();
     $("matrixHint").textContent = fmtDate(state.date) +
-      (state.division !== "ALL" ? " · " + state.division + " Division" : "") +
-      (state.maker !== ALL ? " · " + state.maker : "") +
-      (state.rto !== ALL ? " · " + state.rto : "");
+      (state.division !== "ALL" ? " Â· " + state.division + " Division" : "") +
+      (state.maker !== ALL ? " Â· " + state.maker : "") +
+      (state.rto !== ALL ? " Â· " + state.rto : "");
   }
 
   $("date").addEventListener("change", (e) => { state.date = e.target.value; update(); });
@@ -506,6 +580,7 @@
   $("rto").addEventListener("change", (e) => { state.rto = e.target.value; update(); });
   $("division").addEventListener("change", (e) => { state.division = e.target.value; update(); });
   $("mode").addEventListener("change", (e) => { state.mode = e.target.value; update(); });
+  $("compare").addEventListener("change", (e) => { state.compare = e.target.checked; update(); });
 
   $("csv").addEventListener("click", () => {
     const rows = rowsOn(state.date).filter((r) => r.count);
@@ -529,3 +604,4 @@
 </script>
 </body>
 </html>
+

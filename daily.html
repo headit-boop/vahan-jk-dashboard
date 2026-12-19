@@ -267,9 +267,21 @@
   <div>Values are month-to-date and reset at the start of every month.</div>
 </footer>
 
-<script src="daily-data.js?v=20261218e"></script>
 <script>
 (function () {
+  var s = document.createElement("script");
+  s.src = "daily-data.js?t=" + Date.now();
+  s.async = true;
+  s.onerror = function () {
+    var u = document.getElementById("updated");
+    if (u) u.textContent = "daily-data.js not found";
+  };
+  document.head.appendChild(s);
+})();
+</script>
+<script>
+(function () {
+  function init() {
   "use strict";
 
   const DATA = window.VAHAN_DAILY;
@@ -719,6 +731,19 @@
   });
 
   update();
+  }
+
+  var tries = 0;
+  function wait() {
+    if (window.VAHAN_DAILY) { init(); return; }
+    tries += 1;
+    if (tries > 300) {
+      document.getElementById("updated").textContent = "daily-data.js not found";
+      return;
+    }
+    setTimeout(wait, 100);
+  }
+  wait();
 })();
 </script>
 </body>
